@@ -9,9 +9,11 @@ The tests of `Nethermind.PQ` and `Nethermind.PQ.Ethereum`. Tests that take long 
 | `MlDsa44.txt`, `LmsAcvp.json`, `SlhDsaAcvpSample.json` | excerpts of the [NIST ACVP server](https://github.com/usnistgov/ACVP-Server) vectors at c719d09b | [NIST notice](#nist-notice) |
 | `Wycheproof/mldsa_44_verify_test.json` | [C2SP/wycheproof](https://github.com/C2SP/wycheproof) at 20b25694 | Apache-2.0, in the same folder |
 | `XmssKat.json` | [post-quantum-cryptography/KAT](https://github.com/post-quantum-cryptography/KAT) at f238e347 | [MIT](#mit-license) |
-| `mixed-signatures.json` | EIP-8141 in [ethereum/EIPs](https://github.com/ethereum/EIPs) at 4f04861d | CC0-1.0 |
+| `mixed-signatures.json` | EIP-8141 in [ethereum/EIPs](https://github.com/ethereum/EIPs) at 29924da5c9bda1e8d953e63407aa260d551a6892 | CC0-1.0 |
 | `SlhProofs.json` | EIP-8562 in [ethereum/EIPs](https://github.com/ethereum/EIPs) at ea994426 | CC0-1.0 |
-| `leanxmss_pop_chain_1.json` | EIP-8483 in [ethereum/execution-specs](https://github.com/ethereum/execution-specs) at 69d2b689 | CC0-1.0 |
+| `leanxmss_pop_chain_1_legacy.json` | EIP-8483 in [ethereum/execution-specs](https://github.com/ethereum/execution-specs) at 69d2b689 | CC0-1.0 |
+| `leanxmss_pop_chain_1.json`, `leanxmss_pop_chain_2.json` | EIP-8483 ([ethereum/EIPs](https://github.com/ethereum/EIPs) at 7107043e221513e888054c266b6fb0b1b53b7c1d) in [ethereum/execution-specs](https://github.com/ethereum/execution-specs) at 2ccb54390c175759e09c505dadf5d4c64ad0a43f | CC0-1.0 |
+| `Izar/attestation.json`, `Izar/proposer-builder.json` | Izar test vectors in [ethereum/consensus-specs](https://github.com/ethereum/consensus-specs) at v1.7.3 | CC0-1.0 |
 | `LeanXmssSolidity.txt` | the `test_python_*` cases of [ethereum/lean-xmss](https://github.com/ethereum/lean-xmss) at 3b90ffe0 | MIT or Apache-2.0 |
 | `LeanXmssWrongSums.txt` | generated with `evm/xmss.py` of [ethereum/lean-xmss](https://github.com/ethereum/lean-xmss) at 627950c6 | MIT or Apache-2.0 |
 | `LeanSphincsN20Vectors.txt`, `LeanSphincsN20Solidity.bin` | the Lean, Python and Solidity vectors of [ethereum/lean-sphincs](https://github.com/ethereum/lean-sphincs) at d06a1ad1 | MIT or Apache-2.0 |

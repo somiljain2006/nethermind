@@ -28,12 +28,12 @@ public class LeanXmssTests
         }
     }
 
-    // EIP-8483 proof of possession, execution-specs #4183 at 69d2b689. These include index zero,
+    // Legacy EIP-8483 proof of possession, execution-specs #4183 at 69d2b689. These include index zero,
     // a non-palindromic index and the last leaf. The signed digest has eight trailing zero bytes.
     [Test]
-    public void RegistrationProofs()
+    public void LegacyRegistrationProofs()
     {
-        using JsonDocument document = JsonDocument.Parse(TestData.ReadVerifiedData("leanxmss_pop_chain_1.json",
+        using JsonDocument document = JsonDocument.Parse(TestData.ReadVerifiedData("leanxmss_pop_chain_1_legacy.json",
             "abce2b35a01781ab6ffb84ade9b2ab88908a2f4860abaaf23021c247e2ae179a"));
         JsonElement proofs = document.RootElement.GetProperty("proofs");
         using (Assert.EnterMultipleScope())
@@ -88,6 +88,185 @@ public class LeanXmssTests
                     Assert.That(results.AsSpan().SequenceEqual(expected.AsSpan(0, count)), Is.True, $"batch {count}, shared {shared}, threads {threads}");
                 }
         }
+    }
+
+    // EIP-8483 role-separated proofs of possession (validator and builder domains) on chain 1 and chain 2,
+    // execution-specs at 2ccb5439.
+    [Test]
+    public void RegistrationProofs()
+    {
+        using JsonDocument chain1Doc = JsonDocument.Parse(TestData.ReadVerifiedData("leanxmss_pop_chain_1.json",
+            "aa6501de6aef78ceb39a83bb516735c3511d0b067aa0ac57d7dd215951397505"));
+        using JsonDocument chain2Doc = JsonDocument.Parse(TestData.ReadVerifiedData("leanxmss_pop_chain_2.json",
+            "54d0b01ced24db9a7947c52adf2b62c6f1828863f584d54fb91395980eb5151a"));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(chain1Doc.RootElement.GetProperty("chainId").GetString() ?? "", Is.EqualTo("0x1"));
+            Assert.That(chain2Doc.RootElement.GetProperty("chainId").GetString() ?? "", Is.EqualTo("0x2"));
+        }
+
+        byte[] validatorDomain = new byte[32];
+        byte[] builderDomain = new byte[32];
+        Keccak.Keccak256("leanXMSS validator registration proof of possession v1"u8, validatorDomain);
+        Keccak.Keccak256("leanXMSS builder registration proof of possession v1"u8, builderDomain);
+
+        List<RegistrationVector> chain1Validators = ReadRegistrationVectors(chain1Doc.RootElement.GetProperty("validatorProofs"));
+        List<RegistrationVector> chain1Builders = ReadRegistrationVectors(chain1Doc.RootElement.GetProperty("builderProofs"));
+        RegistrationVector chain2Validator = ReadRegistrationVector(chain2Doc.RootElement.GetProperty("validatorProof"));
+        RegistrationVector chain2Builder = ReadRegistrationVector(chain2Doc.RootElement.GetProperty("builderProof"));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(chain1Validators.Count, Is.EqualTo(5), "chain 1 validator proofs");
+            Assert.That(chain1Builders.Count, Is.EqualTo(5), "chain 1 builder proofs");
+        }
+
+        List<(byte[] Key, byte[] Message, byte[] Signature)> validCases = [];
+        foreach (RegistrationVector vector in chain1Validators)
+            validCases.Add(VerifyRegistrationVector(validatorDomain, 1, vector, "chain 1 validator"));
+        validCases.Add(VerifyRegistrationVector(validatorDomain, 2, chain2Validator, "chain 2 validator"));
+
+        foreach (RegistrationVector vector in chain1Builders)
+            validCases.Add(VerifyRegistrationVector(builderDomain, 1, vector, "chain 1 builder"));
+        validCases.Add(VerifyRegistrationVector(builderDomain, 2, chain2Builder, "chain 2 builder"));
+
+        // Negative variants covering wrong role/domain, wrong chain ID, mismatched keys, and corrupted messages/signatures.
+        VerifyNegativeRegistrationVariants(validatorDomain, builderDomain, chain1Validators, chain2Validator, "validator");
+        VerifyNegativeRegistrationVariants(builderDomain, validatorDomain, chain1Builders, chain2Builder, "builder");
+
+        // Exercise individual and shared-message batch verification across valid and corrupted proofs.
+        const int max = 25;
+        foreach (bool shared in new[] { false, true })
+        {
+            byte[] keys = new byte[max * LeanXmss.PublicKeySize];
+            byte[] signatures = new byte[max * LeanXmss.SignatureSize];
+            byte[] messages = new byte[(shared ? 1 : max) * LeanXmss.MessageSize];
+            bool[] expected = new bool[max];
+            for (int i = 0; i < max; i++)
+            {
+                (byte[] key, byte[] message, byte[] signature) = validCases[shared ? 0 : i % validCases.Count];
+                key.CopyTo(keys, i * LeanXmss.PublicKeySize);
+                message.CopyTo(messages, shared ? 0 : i * LeanXmss.MessageSize);
+                int start = i * LeanXmss.SignatureSize;
+                signature.CopyTo(signatures, start);
+                if (i % 3 == 1) signatures[start + 3] ^= 1;
+                if (i % 3 == 2) signatures[start + 100] ^= 1;
+                expected[i] = i % 3 == 0;
+            }
+
+            foreach (int threads in new[] { 1, 3, 0 })
+            {
+                for (int count = 0; count <= max; count++)
+                {
+                    bool[] results = expected.Take(count).Select(v => !v).ToArray();
+                    LeanXmss.VerifyBatch(keys.AsSpan(0, count * LeanXmss.PublicKeySize),
+                        messages.AsSpan(0, (shared ? 1 : count) * LeanXmss.MessageSize),
+                        signatures.AsSpan(0, count * LeanXmss.SignatureSize), results, threads);
+                    Assert.That(results.AsSpan().SequenceEqual(expected.AsSpan(0, count)), Is.True,
+                        $"EIP-8483 batch {count}, shared {shared}, threads {threads}");
+                }
+            }
+        }
+    }
+
+    private sealed record RegistrationVector(byte[] BlsPubkey, byte[] XmssPubkey, byte[] Signature);
+
+    private static RegistrationVector ReadRegistrationVector(JsonElement element)
+    {
+        byte[] Field(string name) => Convert.FromHexString(element.GetProperty(name).GetString().AsSpan(2));
+        return new RegistrationVector(Field("blsPubkey"), Field("xmssPubkey"), Field("signature"));
+    }
+
+    private static List<RegistrationVector> ReadRegistrationVectors(JsonElement array) =>
+        [.. array.EnumerateArray().Select(ReadRegistrationVector)];
+
+    private static byte[] BuildRegistrationMessage(ReadOnlySpan<byte> domain, ulong chainId, ReadOnlySpan<byte> blsPubkey, ReadOnlySpan<byte> xmssPubkey)
+    {
+        byte[] chainIdBytes = new byte[32];
+        BinaryPrimitives.WriteUInt64BigEndian(chainIdBytes.AsSpan(24), chainId);
+        byte[] message = new byte[LeanXmss.MessageSize];
+        Keccak.Keccak256([.. domain, .. chainIdBytes, .. blsPubkey, .. xmssPubkey], message);
+        return message;
+    }
+
+    private static (byte[] Key, byte[] Message, byte[] Signature) VerifyRegistrationVector(
+        ReadOnlySpan<byte> domain, ulong chainId, RegistrationVector vector, string label)
+    {
+        byte[] message = BuildRegistrationMessage(domain, chainId, vector.BlsPubkey, vector.XmssPubkey);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(vector.XmssPubkey.Length, Is.EqualTo(LeanXmss.PublicKeySize), $"{label} xmssPubkey length");
+            Assert.That(message.Length, Is.EqualTo(LeanXmss.MessageSize), $"{label} message length");
+            Assert.That(message.AsSpan(32).ToArray(), Is.EqualTo(new byte[8]), $"{label} trailing zero bytes");
+            Assert.That(vector.Signature.Length, Is.EqualTo(LeanXmss.SignatureSize), $"{label} signature length");
+            Assert.That(LeanXmss.Verify(vector.XmssPubkey, message, vector.Signature), Is.True, $"{label} verify");
+        }
+        return (vector.XmssPubkey, message, vector.Signature);
+    }
+
+    private static void VerifyNegativeRegistrationVariants(
+        byte[] domain, byte[] otherDomain, List<RegistrationVector> chain1, RegistrationVector chain2, string role)
+    {
+        RegistrationVector accepted = chain1[0];
+        RegistrationVector other = chain1[1];
+        byte[] acceptedMessage = BuildRegistrationMessage(domain, 1, accepted.BlsPubkey, accepted.XmssPubkey);
+        byte[] otherMessage = BuildRegistrationMessage(domain, 1, other.BlsPubkey, other.XmssPubkey);
+
+        static byte[] FlipByte(byte[] data, int index)
+        {
+            byte[] copy = (byte[])data.Clone();
+            copy[index] ^= 1;
+            return copy;
+        }
+
+        byte[] flippedBls = FlipByte(accepted.BlsPubkey, 0);
+        byte[] flippedParam = FlipByte(accepted.XmssPubkey, 0);
+        byte[] flippedRoot = FlipByte(accepted.XmssPubkey, 20);
+        byte[] swappedKey = [.. accepted.XmssPubkey[20..], .. accepted.XmssPubkey[..20]];
+        byte[] leLeaf = [.. other.Signature[..4].Reverse(), .. other.Signature[4..]];
+        byte[] flippedTailMsg = FlipByte(acceptedMessage, LeanXmss.MessageSize - 1);
+
+        List<(string Name, byte[] Key, byte[] Message, byte[] Signature)> negatives =
+        [
+            ("bls_key_of_another_request", accepted.XmssPubkey, BuildRegistrationMessage(domain, 1, other.BlsPubkey, accepted.XmssPubkey), accepted.Signature),
+            ("xmss_key_of_another_request", other.XmssPubkey, BuildRegistrationMessage(domain, 1, accepted.BlsPubkey, other.XmssPubkey), accepted.Signature),
+            ("xmss_key_mismatch_with_valid_msg", other.XmssPubkey, acceptedMessage, accepted.Signature),
+            ("proof_of_another_request", accepted.XmssPubkey, acceptedMessage, other.Signature),
+            ("bit_in_bls_key", accepted.XmssPubkey, BuildRegistrationMessage(domain, 1, flippedBls, accepted.XmssPubkey), accepted.Signature),
+            ("bit_in_key_parameter", flippedParam, acceptedMessage, accepted.Signature),
+            ("bit_in_key_root", flippedRoot, acceptedMessage, accepted.Signature),
+            ("swapped_key_halves", swappedKey, acceptedMessage, accepted.Signature),
+            ("bit_in_proof_leaf", accepted.XmssPubkey, acceptedMessage, FlipByte(accepted.Signature, 0)),
+            ("little_endian_leaf_index", other.XmssPubkey, otherMessage, leLeaf),
+            ("bit_in_proof_randomizer", accepted.XmssPubkey, acceptedMessage, FlipByte(accepted.Signature, 4)),
+            ("bit_in_first_chain_value", accepted.XmssPubkey, acceptedMessage, FlipByte(accepted.Signature, 24)),
+            ("bit_in_first_sibling", accepted.XmssPubkey, acceptedMessage, FlipByte(accepted.Signature, 1624)),
+            ("bit_in_last_proof_byte", accepted.XmssPubkey, acceptedMessage, FlipByte(accepted.Signature, LeanXmss.SignatureSize - 1)),
+            ("cross_role_proof_replay", accepted.XmssPubkey, BuildRegistrationMessage(otherDomain, 1, accepted.BlsPubkey, accepted.XmssPubkey), accepted.Signature),
+            ("wrong_chain_id_1_as_2", accepted.XmssPubkey, BuildRegistrationMessage(domain, 2, accepted.BlsPubkey, accepted.XmssPubkey), accepted.Signature),
+            ("wrong_chain_id_2_as_1", chain2.XmssPubkey, BuildRegistrationMessage(domain, 1, chain2.BlsPubkey, chain2.XmssPubkey), chain2.Signature),
+            ("changed_padding", accepted.XmssPubkey, flippedTailMsg, accepted.Signature),
+        ];
+
+        using (Assert.EnterMultipleScope())
+        {
+            foreach ((string name, byte[] key, byte[] message, byte[] signature) in negatives)
+                Assert.That(LeanXmss.Verify(key, message, signature), Is.False, $"{role} {name}");
+        }
+
+        byte[] keys = new byte[negatives.Count * LeanXmss.PublicKeySize];
+        byte[] messages = new byte[negatives.Count * LeanXmss.MessageSize];
+        byte[] signatures = new byte[negatives.Count * LeanXmss.SignatureSize];
+        for (int i = 0; i < negatives.Count; i++)
+        {
+            negatives[i].Key.CopyTo(keys, i * LeanXmss.PublicKeySize);
+            negatives[i].Message.CopyTo(messages, i * LeanXmss.MessageSize);
+            negatives[i].Signature.CopyTo(signatures, i * LeanXmss.SignatureSize);
+        }
+        bool[] results = Enumerable.Repeat(true, negatives.Count).ToArray();
+        LeanXmss.VerifyBatch(keys, messages, signatures, results);
+        Assert.That(results.All(r => !r), Is.True, $"{role} negative batch");
     }
 
     [Test]

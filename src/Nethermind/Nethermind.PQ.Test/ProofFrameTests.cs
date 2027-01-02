@@ -44,7 +44,14 @@ public class ProofFrameTests
         }
         Bytes(vector.GetProperty("sigHash")).CopyTo(message);
         Assert.That(ProofFrameVerifier.VerifyLeanSphincs(input), Is.False, "zero-padded short hash");
-        Bytes(vector.GetProperty("wideSigHash")).CopyTo(message);
+        byte[] digest = new byte[40];
+        Keccak.Shake256(Bytes(vector.GetProperty("signingPreimage")), digest);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(digest, Is.EqualTo(Bytes(vector.GetProperty("wideSigHash"))), "SHAKE256(signingPreimage) == wideSigHash");
+            Assert.That(digest.AsSpan(0, 32).ToArray(), Is.EqualTo(Bytes(vector.GetProperty("sigHash"))), "first 32 bytes == sigHash");
+        }
+        digest.CopyTo(message);
         using (Assert.EnterMultipleScope())
         {
             Assert.That(input[..82].ToArray(), Is.EqualTo(claim));
